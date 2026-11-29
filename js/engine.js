@@ -311,7 +311,15 @@ export class EngineClient extends EventTarget {
         commandMode: this.spec.uciMode === 'command',
       });
     } else {
-      this.worker.postMessage({ type: 'boot', glueUrl });
+      const boot = { type: 'boot', glueUrl };
+      // Module workers normally fetch their WASM themselves from the glue URL.
+      // Send the cached bytes instead so the proxy only has to serve the glue.
+      if (spec.wasmFile) {
+        const binary = await cachedWasm(spec.wasmFile, this);
+        if (binary) { boot.wasm = binary; boot.wasmUrl = spec.wasmFile; }
+      }
+      if (boot.wasm) this.worker.postMessage(boot, [boot.wasm]);
+      else this.worker.postMessage(boot);
     }
   }
 

@@ -28,9 +28,10 @@ globalThis.__viriWriteLine = (line) => {
   send({ type: 'line', stream: 'stdout', line: String(line) });
 };
 
-const wasmBytes = globalThis.__viriWasmBytes;
+let wasmBytes = globalThis.__viriWasmBytes;
 let booted = new Promise(() => {});
-async function loadGlue(glueUrl) {
+async function loadGlue(glueUrl, providedWasm) {
+  if (providedWasm) wasmBytes = providedWasm;
   const url = glueUrl || new URL('./viridithas.js', import.meta.url).href;
   const module = await import(/* @vite-ignore */ url);
   init = module.default;
@@ -42,7 +43,7 @@ async function loadGlue(glueUrl) {
 function onMessage(event) {
   const msg = event && (event.data !== undefined ? event.data : event);
   if (msg.type === 'boot') {
-    booted = loadGlue(msg.glueUrl)
+    booted = loadGlue(msg.glueUrl, msg.wasm)
       .then(() => send({ type: 'ready', ctl: ctl.buffer, data: ring.buffer }))
       .catch((e) => send({ type: 'error', error: String(e && e.stack ? e.stack : e) }));
     return;

@@ -68,6 +68,7 @@ function onMessage(event) {
   const msg = event && (event.data !== undefined ? event.data : event);
   if (msg.type === 'boot') {
     if (msg.glueUrl) wasmUrl = msg.glueUrl;
+    if (msg.wasm) globalThis.__pawnWasmBytes = msg.wasm;
     bootWasm()
       .then(() => send({ type: 'ready', ctl: ctl.buffer, data: ring.buffer }))
       .catch((e) => send({ type: 'error', error: String(e && e.stack ? e.stack : e) }));
@@ -94,7 +95,7 @@ if (typeof globalThis.parentPort !== 'undefined') {
 }
 
 let wasmUrl = new URL('./pawnocchio.wasm', import.meta.url).href;
-const wasmBytes = globalThis.__pawnWasmBytes;
+let wasmBytes = globalThis.__pawnWasmBytes;
 let booted = new Promise(() => {});
 function bootWasm() {
   booted = wasmBytes

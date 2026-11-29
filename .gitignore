@@ -3,9 +3,9 @@ __pycache__/
 *.pyc
 build/*.log
 build/rebuild*.log
-src/wasm/*.o
 wasm/manifest.json
 engines/
 build/
 wasm/
 scripts/
+src/wasm/

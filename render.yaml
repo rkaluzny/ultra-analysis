@@ -3,7 +3,7 @@ services:
     name: ultra-analysis
     runtime: python3
     plan: starter
-    buildCommand: ""
+    buildCommand: echo "No frontend build step required"
     startCommand: python3 server.py
     healthCheckPath: /
     envVars:

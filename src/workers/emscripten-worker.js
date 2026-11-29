@@ -55,7 +55,7 @@ async function loadGlue(glueUrl) {
   // assignment so pthread workers load the engine JS (and its .wasm sibling).
   const absolute = new URL(glueUrl, self.location.href).href;
   const response = await fetch(absolute);
-  if (!response.ok) throw new Error('Engine-Glue nicht verfügbar: ' + absolute);
+  if (!response.ok) throw new Error(`Engine glue unavailable (${response.status}): ${absolute}`);
   let source = await response.text();
   source = source.replace(/_scriptName\s*=\s*self\.location\.href/g,
     '_scriptName=' + JSON.stringify(absolute));
