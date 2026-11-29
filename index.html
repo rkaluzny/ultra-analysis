@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ultra Analysis – Multi-Engine WASM Chess Analysis</title>
+  <meta name="description" content="Browser-based chess analysis with many WebAssembly engines, UCI options and PGN support.">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">♞</span>
+      <div class="brand-text">
+        <h1>Ultra Analysis</h1>
+        <p>A quiet place for deep moves</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="isolationBadge" class="status-pill">Checking browser context …</span>
+      <span id="engineCount" class="status-pill">0 Engines aktiv</span>
+      <div class="topbar-actions">
+        <button id="openSettings" class="btn btn-ghost" title="Open settings">⚙ Settings</button>
+        <button id="startAnalysis" class="btn btn-primary">▶ Analyze</button>
+        <button id="stopAnalysis" class="btn btn-danger" disabled>⏹ Stop</button>
+        <button id="restartAnalysis" class="btn btn-ghost" disabled>⟳ Restart</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="warningBanner" class="toast" hidden>
+    <strong>Note:</strong> SharedArrayBuffer requires <code>Cross-Origin Isolation</code> (COOP/COEP).
+    Start the app with <code>python3 serve.py</code> and open <code>http://localhost:8000</code>.
+  </div>
+
+  <main class="workspace">
+    <!-- ========== BOARD STAGE ========== -->
+    <section class="panel board-panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="title-icon">▦</span><h2>Board</h2></div>
+        <div class="head-actions">
+          <button id="flipBoard" class="icon-btn" title="Flip board">⇅</button>
+          <button id="resetBoard" class="icon-btn" title="Starting position">⟲</button>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="stage-eval" title="Evaluation (White perspective)">
+          <div id="evalBar" class="eval-bar">
+            <div id="evalFill" class="eval-fill"></div>
+            <div class="eval-center"></div>
+          </div>
+          <span class="eval-readout"><span id="evalLabel" class="eval-label">0.00</span><span id="evalBound" class="bound-badge" hidden></span></span>
+        </div>
+        <div class="board-frame"><div id="board" class="board" aria-label="Schachbrett"></div></div>
+      </div>
+
+      <div class="wdl-panel">
+        <div class="wdl-top"><span class="micro">Win / Draw / Loss</span><span id="wdlText" class="wdl-text">–</span></div>
+        <div class="wdl-track">
+          <div id="wdlWhite" class="wdl-seg white" style="width:33.33%"></div>
+          <div id="wdlDraw" class="wdl-seg draw" style="width:33.34%"></div>
+          <div id="wdlBlack" class="wdl-seg black" style="width:33.33%"></div>
+        </div>
+      </div>
+
+      <div class="stage-status">
+        <span id="gameStatus" class="stage-status-text">Starting position</span>
+        <span id="turnIndicator" class="turn-pill">White to move</span>
+      </div>
+
+      <div class="nav-bar">
+        <button id="navStart" class="icon-btn" title="First move">⏮</button>
+        <button id="navPrev" class="icon-btn" title="Previous move">◀</button>
+        <button id="navNext" class="icon-btn" title="Next move">▶</button>
+        <button id="navEnd" class="icon-btn" title="Last move">⏭</button>
+        <span id="plyLabel" class="nav-counter">0 / 0</span>
+      </div>
+    </section>
+
+    <!-- ========== FEN / PGN WINDOW ========== -->
+    <section class="panel tools-panel" id="displaySettings">
+      <div class="panel-head">
+        <div class="panel-title"><span class="title-icon">⌘</span><h2>FEN / PGN</h2></div>
+        <span class="panel-hint">Import / Export</span>
+      </div>
+      <div class="tools">
+        <div class="tools-tabs" role="tablist" aria-label="Werkzeuge">
+          <button class="tool-tab active" data-tool="fen" role="tab" aria-selected="true">FEN</button>
+          <button class="tool-tab" data-tool="pgn" role="tab" aria-selected="false">PGN</button>
+        </div>
+        <div class="tools-body">
+          <div id="tool-fen" class="tool-pane active" role="tabpanel">
+            <div class="inline-field">
+              <input id="fenInput" type="text" spellcheck="false" placeholder="Paste FEN …" aria-label="FEN">
+              <button id="loadFen" class="btn btn-sm">Load</button>
+              <button id="copyFen" class="btn btn-sm btn-ghost" title="Copy FEN">⧉</button>
+            </div>
+            <div id="fenError" class="error-text" hidden></div>
+          </div>
+          <div id="tool-pgn" class="tool-pane" role="tabpanel">
+            <textarea id="pgnInput" rows="4" placeholder="Paste PGN or choose a file …" aria-label="PGN"></textarea>
+            <div class="inline-field">
+              <input id="pgnFile" type="file" accept=".pgn,.txt">
+              <button id="loadPgn" class="btn btn-sm">Load</button>
+            </div>
+            <div id="pgnError" class="error-text" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== ANALYSIS PANEL ========== -->
+    <section class="panel analysis-panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="title-icon">◈</span><h2>Analysis</h2></div>
+        <span class="panel-hint">UCI · MultiPV</span>
+      </div>
+
+      <div class="search-bar">
+        <div class="search-row primary">
+          <label class="field"><span class="micro">Engine</span><select id="engineSelect"></select></label>
+          <button id="addEngine" class="btn btn-primary-ghost"> + Add</button>
+        </div>
+        <div class="search-row">
+          <label class="field"><span class="micro">Limit</span>
+            <select id="limitSelect">
+              <option value="depth">Depth</option>
+              <option value="movetime">Time (ms)</option>
+              <option value="nodes">Nodes</option>
+              <option value="infinite">Infinite</option>
+            </select>
+          </label>
+          <label class="field" id="limitValueLabel"><span class="micro">Value</span>
+            <input id="limitValue" type="number" min="1" max="1000000000" value="15">
+          </label>
+          <label class="field"><span class="micro">MultiPV</span>
+            <input id="multiPv" type="number" min="1" max="8" value="1">
+          </label>
+          <label class="field"><span class="micro">Hash (MB)</span>
+            <input id="hashSize" type="number" min="1" max="4096" value="64">
+          </label>
+        </div>
+      </div>
+
+      <div id="activeEngines" class="engine-list">
+        <div class="empty-state">No engine at the board yet. Pick one and let it think.</div>
+      </div>
+    </section>
+
+    <!-- ========== MOVE LIST ========== -->
+    <section class="panel moves-panel">
+      <div class="panel-head">
+        <div class="panel-title"><span class="title-icon">☰</span><h2>Game</h2></div>
+        <span id="moveCount" class="counter-pill">0 moves</span>
+      </div>
+      <div class="move-table-head"><span>#</span><span>White</span><span>Black</span></div>
+      <div id="moveList" class="move-list"><span class="muted">No moves yet</span></div>
+      <div class="move-footer">
+        <button id="exportPgn" class="btn btn-ghost btn-sm">⧉ PGN</button>
+        <button id="clearMoves" class="btn btn-ghost btn-sm">⟲ Clear</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settingsDialog" class="settings-dialog">
+    <div class="settings-head">
+      <div class="panel-title"><span class="title-icon">⚙</span><h2>Settings</h2></div>
+      <button id="closeSettings" class="icon-btn" title="Close">✕</button>
+    </div>
+    <div class="settings-grid">
+      <label>Piece set
+        <select id="pieceSet">
+          <option value="lichess">Lichess (Cburnett)</option>
+          <option value="wikipedia">Wikipedia (Cburnett)</option>
+          <option value="classic">Classic</option>
+          <option value="modern">Modern</option>
+          <option value="neon">Neon</option>
+          <option value="wood">Wood</option>
+          <option value="minimal">Minimal</option>
+        </select>
+      </label>
+      <label>Piece size <span id="pieceScaleValue" class="setting-value">100 %</span>
+        <input id="pieceScale" type="range" min="70" max="115" step="5" value="100">
+      </label>
+      <label class="check-line"><input id="showCoordinates" type="checkbox" checked> Coordinates</label>
+      <label class="check-line"><input id="showArrows" type="checkbox" checked> PV arrows</label>
+      <label class="check-line"><input id="artificialWdl" type="checkbox"> Estimated WDL</label>
+      <p class="muted settings-note">Estimated WDL derives win/draw/loss from the evaluation when the engine reports none.</p>
+    </div>
+    <p class="muted settings-note">Drag windows by the title bar; resize them from the edges.</p>
+    <div class="settings-actions">
+      <button id="resetLayout" class="btn btn-ghost">⛶ Reset layout</button>
+    </div>
+  </dialog>
+
+  <footer class="footer">
+    <span>Pure HTML/CSS/JavaScript · Vanilla JS · no frameworks</span>
+    <span><a href="README.md" target="_blank" rel="noopener">README / Engine-Status</a></span>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

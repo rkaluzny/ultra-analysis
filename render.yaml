@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: ultra-analysis
+    runtime: python3
+    plan: starter
+    buildCommand: ""
+    startCommand: python3 server.py
+    healthCheckPath: /
+    envVars:
+      - key: PYTHONUNBUFFERED
+        value: "1"
