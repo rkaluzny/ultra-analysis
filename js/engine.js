@@ -37,7 +37,7 @@ export const ENGINE_REGISTRY = [
   { id: 'pawnocchio', name: 'Pawnocchio', group: 'Zig', worker: 'module', workerUrl: 'src/workers/pawnocchio-worker.js', file: 'wasm/pawnocchio/engine.js', externalRing: true, license: 'GPL-3.0+' },
   { id: 'monty', name: 'Monty', group: 'Rust', worker: 'module', workerUrl: 'src/workers/monty-worker.js', file: 'wasm/monty/engine.js', externalRing: true, license: 'AGPL-3.0', note: 'CPU MCTS; single-threaded, two networks (~480 MB, cached).' },
   { id: 'princhess', name: 'Princhess', group: 'Rust', worker: 'module', workerUrl: 'src/workers/princhess-worker.js', file: 'wasm/princhess/engine.js', externalRing: true, license: 'GPL-3.0', note: 'CPU MCTS; single-threaded, networks embedded (~48 MB).' },
-  { id: 'halogen', name: 'Halogen', group: 'C++', worker: 'emscripten', file: 'wasm/halogen/engine.js', license: 'GPL-3.0', note: 'Embedded NNUE; single-threaded stdin bridge.' },
+  { id: 'halogen', name: 'Halogen', group: 'C++', worker: 'emscripten', file: 'wasm/halogen/engine.js', license: 'GPL-3.0', restartPerSearch: true, note: 'Embedded NNUE; aborts when reused after a search.' },
   { id: 'obsidian', name: 'Obsidian', group: 'C++', worker: 'emscripten', file: 'wasm/obsidian/engine.js', license: 'GPL-3.0', note: 'Embedded NNUE; scalar wasm fallback.' },
   { id: 'rubichess', name: 'RubiChess', group: 'C++', worker: 'emscripten', file: 'wasm/rubichess/engine.js', license: 'GPL-3.0', note: 'Embedded NNUE; scalar wasm build.' },
   { id: 'tarnished', name: 'Tarnished', group: 'C++', worker: 'emscripten', file: 'wasm/tarnished/engine.js', license: 'GPL-3.0', note: 'Embedded NNUE; single-threaded stdin bridge.' },
@@ -130,6 +130,8 @@ export class EngineClient extends EventTarget {
     this.hasSearched = false;
     this.lastSettings = null;
     this.restartPromise = null;
+    this.crashWatcher = null;
+    this.crashOnReuse = false;
   }
 
   emit(type, detail = {}) {
@@ -346,6 +348,13 @@ export class EngineClient extends EventTarget {
         this.error = data.error;
         this.setStatus('error');
         this.emit('engine-error', { line: data.error });
+        // An aborted WASM engine can no longer be used; let analyse() retry
+        // the same request in a fresh worker instead of surfacing the crash.
+        if (this.crashWatcher) {
+          const watcher = this.crashWatcher;
+          this.crashWatcher = null;
+          watcher();
+        }
         break;
       case 'exit':
         this.searching = false;
@@ -444,8 +453,21 @@ export class EngineClient extends EventTarget {
     if (this.lastSettings) this.configure(this.lastSettings);
   }
 
+  /** Resolve true if the worker aborts within `ms`, false on timeout. */
+  watchCrash(ms = 1200) {
+    if (this.crashWatcher) this.crashWatcher(false);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.crashWatcher === onCrash) this.crashWatcher = null;
+        resolve(false);
+      }, ms);
+      const onCrash = () => { clearTimeout(timer); resolve(true); };
+      this.crashWatcher = onCrash;
+    });
+  }
+
   /** Ask the engine to stop via UCI; resolve true when bestmove arrives. */
-  softStop(timeout = 900) {
+  softStop(timeout = 1200) {
     if (!this.searching || !this.worker) return Promise.resolve(false);
     return new Promise((resolve) => {
       let done = false;
@@ -487,7 +509,10 @@ export class EngineClient extends EventTarget {
         this.searching = true;
         this.setStatus('searching');
         this.configure(cfg);
-        this.send('ucinewgame');
+        // `ucinewgame` starts a new game, not a new position in the same game.
+        // Several engines abort if it follows a finished search, so only send
+        // it on the first search of a fresh worker.
+        if (!this.hasSearched) this.send('ucinewgame');
         this.send('position ' + (!f || f === START_FEN ? 'startpos' : 'fen ' + f) +
           (ms && ms.length ? ' moves ' + ms.join(' ') : ''));
         this.send('isready');
@@ -495,22 +520,36 @@ export class EngineClient extends EventTarget {
         this.send(go);
       };
 
-      try {
+      const execute = async (allowRetry) => {
+        const restartNext = this.spec.restartPerSearch || this.crashOnReuse;
         if (this.searching) {
-          // Prefer a normal UCI stop: no worker restart, no waiting for WASM
-          // to boot again.  Only fall back to a hard reset when the engine is
-          // stuck and never reports bestmove.
-          if (this.spec.restartPerSearch) {
+          // Prefer a normal UCI stop: the worker stays alive and the new
+          // search starts at once.  Only restart when the engine never
+          // reports bestmove, or when it is known to crash on reuse.
+          if (restartNext) {
             await this.hardReset(request.settings);
-          } else if (!(await this.softStop(900))) {
+          } else if (!(await this.softStop(1200))) {
             await this.hardReset(request.settings);
           }
         } else if (this.needsRestart || !this.worker
-          || (this.spec.restartPerSearch && this.hasSearched)
+          || (restartNext && this.hasSearched)
           || (this.lastGoCommand && !this.bestmove)) {
           await this.hardReset(request.settings);
         }
+
+        const crashed = this.watchCrash(1200);
         run();
+        if (await crashed && allowRetry) {
+          // The engine aborted on a reused process.  Remember that and replay
+          // the exact same request once in a fresh worker.
+          this.crashOnReuse = true;
+          await this.hardReset(request.settings);
+          await execute(false);
+        }
+      };
+
+      try {
+        await execute(true);
       } finally {
         if (this.pendingAnalyse) {
           pump(); // keep the promise pending for the queued request
@@ -531,7 +570,7 @@ export class EngineClient extends EventTarget {
 
   async stop() {
     if (!this.worker) return;
-    if (await this.softStop(900)) {
+    if (await this.softStop(1200)) {
       this.setStatus('ready');
       return;
     }

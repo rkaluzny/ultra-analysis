@@ -27,7 +27,7 @@ The top badge shows **Isolation aktiv** when the page is cross-origin isolated. 
 - **FEN / PGN** — import a position or game in its own window, or copy the current FEN/PGN. Variations and comments in PGN are ignored.
 - **Move list** — SAN moves with the current move and engine best-move markers; navigate with buttons or arrow keys. Branching discards later moves.
 - **Engines** — select one and click **+ Add**. Several engines can analyse the same position at once. Each card shows evaluation, depth, nodes, NPS, hash, time, WDL and one row per PV line, plus live UCI options. The engine version from `id name` appears as a chip in the card header.
-- **Analysis controls** — choose a limit (depth, time, nodes, infinite), MultiPV and hash, then **Analyze**, **Stop** or **Restart**. A move made during analysis sends UCI `stop` first so the new search starts immediately on the same worker; only unresponsive engines are restarted. The small spinner in a card shows asset downloads.
+- **Analysis controls** — choose a limit (depth, time, nodes, infinite), MultiPV and hash, then **Analyze**, **Stop** or **Restart**. A move made during analysis sends UCI `stop` first and waits briefly for `bestmove`, so the new search usually starts on the same worker; only unresponsive engines are restarted. `ucinewgame` is sent only for the first search of a worker. If an engine aborts when reused, the app automatically retries once in a fresh worker and restarts it before later searches. The small spinner in a card shows asset downloads.
 - **Settings** — piece set, piece size, coordinates, PV arrows, estimated WDL and layout reset. All preferences are stored in `localStorage`.
 
 ## Engine assets and hosting
