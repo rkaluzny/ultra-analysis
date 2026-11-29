@@ -17,7 +17,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
-        self.send_header('Cache-Control', 'public, max-age=3600')
+        self.send_header('Cache-Control', 'no-store' if getattr(self, '_no_store', False)
+                         else 'public, max-age=3600')
         super().end_headers()
 
     def guess_type(self, path):
@@ -74,6 +75,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.proxy_github(owner, repo, file, head_only)
 
     def proxy_github(self, owner, repo, file, head_only):
+        self._no_store = True  # never let an edge cache a broken proxy response
         if file.startswith('snippets/') or '/snippets/' in file:
             target = f'https://raw.githubusercontent.com/{owner}/{repo}/main/{file}'
         else:
@@ -86,12 +88,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # JS glue is tiny and needs a rewrite; large binaries must be streamed
         # so the proxy does not hold hundreds of MB in memory on Render.
+        # A GET must really be a GET: GitHub answers HEAD with a body, but some
+        # runtimes discard it, leaving a declared Content-Length with no data
+        # (the edge then turns that into a 502 HTML page).
         buffer_body = file.endswith(('.js', '.mjs'))
         try:
             request = urllib.request.Request(
                 target, headers={'User-Agent': 'UltraAnalysis/1.0'},
-                method='HEAD' if (head_only or not buffer_body) else 'GET')
-            with urllib.request.urlopen(request, timeout=180) as remote:
+                method='HEAD' if head_only else 'GET')
+            with urllib.request.urlopen(request, timeout=300) as remote:
                 data = b''
                 if buffer_body and not head_only:
                     data = remote.read()
@@ -126,7 +131,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001 - report any upstream failure
             print(f'[proxy] {target}: {exc}')
             try:
-                self.send_error(502, 'GitHub release unavailable')
+                self.send_error(502, 'GitHub release unavailable', explain=str(exc)[:200])
             except Exception:
                 pass
 

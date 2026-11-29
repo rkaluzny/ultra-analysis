@@ -29,6 +29,16 @@ function contentType(url) {
   return 'application/octet-stream';
 }
 
+/** Retry once with a cache-buster if an edge returns a transient error. */
+async function fetchWithRetry(url, init = {}) {
+  let response = await fetch(url, init);
+  if (!response.ok && response.status >= 500) {
+    const sep = url.includes('?') ? '&' : '?';
+    response = await fetch(`${url}${sep}_ua=${Date.now()}`, init);
+  }
+  return response;
+}
+
 /** Fetch an asset, reporting (loaded, total) bytes, and cache it locally. */
 export async function fetchAsset(url, onProgress) {
   const cache = await caches.open(CACHE_NAME);
@@ -42,7 +52,7 @@ export async function fetchAsset(url, onProgress) {
     reusable = true;
   } else if (cached) {
     try {
-      const head = await fetch(url, { method: 'HEAD' });
+      const head = await fetchWithRetry(url, { method: 'HEAD' });
       const etag = head.headers.get('etag');
       const length = head.headers.get('content-length');
       if (head.ok && (!info || (etag === info.etag && length === info.length))) {
@@ -58,7 +68,7 @@ export async function fetchAsset(url, onProgress) {
     return bytes;
   }
 
-  const response = await fetch(url);
+  const response = await fetchWithRetry(url);
   if (!response.ok) throw new Error(`Asset download failed (${response.status}): ${url}`);
   const total = Number(response.headers.get('content-length')) || 0;
   const chunks = [];

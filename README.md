@@ -34,7 +34,7 @@ The top badge shows **Isolation aktiv** when the page is cross-origin isolated. 
 
 Engine binaries are not stored in this repository. Each engine has its own GitHub release repository under `rkaluzny/<engine>-wasm`; the Stockfish builds come from `nmrugg/stockfish.js`. `js/sources.js` maps engines to files, and `js/assets.js` downloads them through a same-origin proxy (`/gh/...`) because GitHub release assets do not send CORS/CORP headers. Downloads are cached for two days and then revalidated by ETag/content-length.
 
-On Render, deploy as a **Web Service**, not a static site: `render.yaml` starts `python3 server.py`, which serves the app and the proxy with the required COOP/COEP headers. Large assets are streamed rather than buffered.
+On Render, deploy as a **Web Service**, not a static site: `render.yaml` starts `python3 server.py`, which serves the app and the proxy with the required COOP/COEP headers. Large assets are streamed rather than buffered. If engines fail with a 502 or "unsupported MIME type" error, the deployed `serve.py` is out of date — redeploy and hard-refresh the page.
 
 ## Limitations
 
