@@ -11,8 +11,12 @@
 const OWNER = 'rkaluzny';
 const PROXY = '/gh';
 
+// The `wasm/` build folder is not deployed; every engine must resolve to its
+// GitHub release assets.  These defaults cover the classic `engine.js` +
+// `engine.wasm` builds; the wasm-bindgen entries below override them.
 const own = (id, files, extra = []) => ({
   owner: OWNER, repo: `${id}-wasm`, files, extra,
+  js: 'engine.js', wasm: 'engine.wasm',
 });
 
 export const ENGINE_SOURCES = {
